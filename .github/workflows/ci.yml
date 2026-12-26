@@ -1,0 +1,33 @@
+name: Build & Sanitizer CI
+
+on:
+  push:
+    branches: ["main", "phase*"]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build with -Wall -Wextra -Werror
+        run: make all
+
+      - name: Run unit & concurrency tests
+        run: make test
+
+      - name: Run AddressSanitizer + UBSan suite
+        run: |
+          make asan
+          ./os_asan os_0_mlq_paging
+          ./os_asan os_heap_godown
+          ./os_asan os_1_mlq_paging_small_1K
+          ./os_asan os_1_singleCPU_mlq
+          ./os_asan sched_1
+
+      - name: Run ThreadSanitizer suite
+        run: |
+          make tsan
+          ./os_tsan os_heap_godown
+          ./os_tsan os_1_mlq_paging

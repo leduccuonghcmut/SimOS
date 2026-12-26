@@ -1,0 +1,12 @@
+1 11
+calc
+alloc 300 0
+malloc 300 1
+write 100 0 20
+read 0 20 2
+write 200 1 40
+read 1 40 3
+free 1
+malloc 200 4
+free 0
+calc

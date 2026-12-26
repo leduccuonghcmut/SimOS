@@ -7,49 +7,57 @@ int calc(struct pcb_t * proc) {
 }
 
 int alloc(struct pcb_t * proc, uint32_t size, uint32_t reg_index) {
+	if (reg_index >= NUM_REGS) {
+		return 1;
+	}
 	addr_t addr = alloc_mem(size, proc);
 	if (addr == 0) {
 		return 1;
-	}else{
-		proc->regs[reg_index] = addr;
-		return 0;
 	}
+	proc->regs[reg_index] = addr;
+	return 0;
 }
 
 int free_data(struct pcb_t * proc, uint32_t reg_index) {
+	if (reg_index >= NUM_REGS) {
+		return 1;
+	}
 	return free_mem(proc->regs[reg_index], proc);
 }
 
 int read(
-		struct pcb_t * proc, // Process executing the instruction
-		uint32_t source, // Index of source register
-		uint32_t offset, // Source address = [source] + [offset]
-		uint32_t destination) { // Index of destination register
-	
-	BYTE data;
-	if (read_mem(proc->regs[source] + offset, proc,	&data)) {
-		proc->regs[destination] = data;
-		return 0;		
-	}else{
+		struct pcb_t * proc,
+		uint32_t source,
+		uint32_t offset,
+		uint32_t destination) {
+	if (source >= NUM_REGS || destination >= NUM_REGS) {
 		return 1;
 	}
+	BYTE data = 0;
+	if (read_mem(proc->regs[source] + offset, proc, &data) == 0) {
+		proc->regs[destination] = (uint32_t)(unsigned char)data;
+		return 0;
+	}
+	return 1;
 }
 
 int write(
-		struct pcb_t * proc, // Process executing the instruction
-		BYTE data, // Data to be wrttien into memory
-		uint32_t destination, // Index of destination register
-		uint32_t offset) { 	// Destination address =
-					// [destination] + [offset]
+		struct pcb_t * proc,
+		BYTE data,
+		uint32_t destination,
+		uint32_t offset) {
+	if (destination >= NUM_REGS) {
+		return 1;
+	}
 	return write_mem(proc->regs[destination] + offset, proc, data);
-} 
+}
 
 int run(struct pcb_t * proc) {
-	/* Check if Program Counter point to the proper instruction */
+	/* Check if Program Counter points to a valid instruction */
 	if (proc->pc >= proc->code->size) {
 		return 1;
 	}
-	
+
 	struct inst_t ins = proc->code->text[proc->pc];
 	proc->pc++;
 	int stat = 1;
@@ -60,7 +68,6 @@ int run(struct pcb_t * proc) {
 	case ALLOC:
 #ifdef MM_PAGING
 		stat = pgalloc(proc, ins.arg_0, ins.arg_1);
-
 #else
 		stat = alloc(proc, ins.arg_0, ins.arg_1);
 #endif
@@ -86,15 +93,13 @@ int run(struct pcb_t * proc) {
 		break;
 	case WRITE:
 #ifdef MM_PAGING
-		stat = pgwrite(proc, ins.arg_0, ins.arg_1, ins.arg_2);
+		stat = pgwrite(proc, (BYTE)ins.arg_0, ins.arg_1, ins.arg_2);
 #else
-		stat = write(proc, ins.arg_0, ins.arg_1, ins.arg_2);
+		stat = write(proc, (BYTE)ins.arg_0, ins.arg_1, ins.arg_2);
 #endif
 		break;
 	default:
 		stat = 1;
 	}
 	return stat;
-
 }
-

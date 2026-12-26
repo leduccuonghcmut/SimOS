@@ -1,21 +1,24 @@
 #ifndef OSMM_H
 #define OSMM_H
 
-#define MM_PAGING
-#define PAGING_MAX_MMSWP 4 /* max number of supported swapped space */
+#include <stdint.h>
+
+#define PAGING_MAX_MMSWP 4 /* max number of supported swap spaces */
 #define PAGING_MAX_SYMTBL_SZ 30
+
+#define VMA_DATA_ID 0
+#define VMA_HEAP_ID 1
 
 typedef char BYTE;
 typedef uint32_t addr_t;
-//typedef unsigned int uint32_t;
 
-struct pgn_t{
+struct pgn_t {
    int pgn;
-   struct pgn_t *pg_next; 
+   struct pgn_t *pg_next;
 };
 
 /*
- *  Memory region struct
+ * Memory region struct
  */
 struct vm_rg_struct {
    unsigned long rg_start;
@@ -25,7 +28,7 @@ struct vm_rg_struct {
 };
 
 /*
- *  Memory area struct
+ * Memory area struct
  */
 struct vm_area_struct {
    unsigned long vm_id;
@@ -33,16 +36,12 @@ struct vm_area_struct {
    unsigned long vm_end;
 
    unsigned long sbrk;
-/*
- * Derived field
- * unsigned long vm_limit = vm_end - vm_start
- */
    struct mm_struct *vm_mm;
    struct vm_rg_struct *vm_freerg_list;
    struct vm_area_struct *vm_next;
 };
 
-/* 
+/*
  * Memory management struct
  */
 struct mm_struct {
@@ -50,30 +49,30 @@ struct mm_struct {
 
    struct vm_area_struct *mmap;
 
-   /* Currently we support a fixed number of symbol */
+   /* Currently we support a fixed number of symbols */
    struct vm_rg_struct symrgtbl[PAGING_MAX_SYMTBL_SZ];
 
-   /* list of free page */
+   /* FIFO queue of resident pages for page replacement */
    struct pgn_t *fifo_pgn;
 };
 
 /*
  * FRAME/MEM PHY struct
  */
-struct framephy_struct { 
+struct framephy_struct {
    int fpn;
    struct framephy_struct *fp_next;
 
-   /* Resereed for tracking allocated framed */
-   struct mm_struct* owner;
+   /* Owner mm_struct of allocated frame */
+   struct mm_struct *owner;
 };
 
 struct memphy_struct {
    /* Basic field of data and size */
    BYTE *storage;
    int maxsz;
-   
-   /* Sequential device fields */ 
+
+   /* Sequential device fields */
    int rdmflg;
    int cursor;
 
@@ -82,4 +81,4 @@ struct memphy_struct {
    struct framephy_struct *used_fp_list;
 };
 
-#endif
+#endif /* OSMM_H */

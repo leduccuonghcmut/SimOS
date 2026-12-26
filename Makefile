@@ -3,46 +3,55 @@ LIB = -lpthread
 
 SRC = src
 OBJ = obj
+TEST_DIR = tests
 INCLUDE = include
 
-CC = gcc
+CC ?= gcc
 DEBUG = -g
-CFLAGS = -Wall -c $(DEBUG)
-LFLAGS = -Wall $(DEBUG)
+WARN = -Wall -Wextra -Werror
+CFLAGS = $(WARN) $(DEBUG) -c
+LFLAGS = $(WARN) $(DEBUG)
+
+ASAN_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
+TSAN_FLAGS = -fsanitize=thread -fno-omit-frame-pointer
 
 vpath %.c $(SRC)
 vpath %.h $(INCLUDE)
 
-MAKE = $(CC) $(INC) 
-
-# Object files needed by modules
-MEM_OBJ = $(addprefix $(OBJ)/, paging.o mem.o cpu.o loader.o)
-OS_OBJ = $(addprefix $(OBJ)/, cpu.o mem.o loader.o queue.o os.o sched.o timer.o mm-vm.o mm.o mm-memphy.o)
-SCHED_OBJ = $(addprefix $(OBJ)/, cpu.o loader.o)
+OS_SRC = cpu.c mem.c loader.c queue.c os.c sched.c timer.c mm-vm.c mm.c mm-memphy.c
+OS_OBJ = $(addprefix $(OBJ)/, $(OS_SRC:.c=.o))
+CORE_SRC = cpu.c mem.c loader.c queue.c sched.c timer.c mm-vm.c mm.c mm-memphy.c
 HEADER = $(wildcard $(INCLUDE)/*.h)
 
+.PHONY: all os test asan tsan clean
+
 all: os
-#mem sched os
 
-# Just compile memory management modules
-mem: $(MEM_OBJ) 
-	$(MAKE) $(LFLAGS) $(MEM_OBJ) $(TLB_OBJ) -o mem $(LIB)
-
-# Just compile scheduler
-sched: $(SCHED_OBJ)
-	$(MAKE) $(LFLAGS) $(MEM_OBJ) -o sched $(LIB)
-
-# Compile the whole OS simulation
 os: $(OS_OBJ)
-	$(MAKE) $(LFLAGS) $(OS_OBJ) -o os $(LIB)
+	$(CC) $(INC) $(LFLAGS) $(OS_OBJ) -o os $(LIB)
 
-$(OBJ)/%.o: %.c ${HEADER} $(OBJ)
-	$(MAKE) $(CFLAGS) $< -o $@
+$(OBJ)/%.o: %.c $(HEADER) | $(OBJ)
+	$(CC) $(INC) $(CFLAGS) $< -o $@
 
-# Prepare objectives container
 $(OBJ):
 	mkdir -p $(OBJ)
 
+# Unit & integration test suite
+test: $(addprefix $(SRC)/, $(CORE_SRC)) $(TEST_DIR)/test_phase1.c $(HEADER)
+	$(CC) $(INC) $(LFLAGS) $(TEST_DIR)/test_phase1.c $(addprefix $(SRC)/, $(CORE_SRC)) -o test_phase1 $(LIB)
+	./test_phase1
+
+# Build & test under AddressSanitizer + UndefinedBehaviorSanitizer
+asan: $(addprefix $(SRC)/, $(OS_SRC)) $(TEST_DIR)/test_phase1.c $(HEADER)
+	$(CC) $(INC) $(LFLAGS) $(ASAN_FLAGS) $(addprefix $(SRC)/, $(OS_SRC)) -o os_asan $(LIB)
+	$(CC) $(INC) $(LFLAGS) $(ASAN_FLAGS) $(TEST_DIR)/test_phase1.c $(addprefix $(SRC)/, $(CORE_SRC)) -o test_phase1_asan $(LIB)
+	./test_phase1_asan
+
+# Build & test under ThreadSanitizer
+tsan: $(addprefix $(SRC)/, $(OS_SRC)) $(TEST_DIR)/test_phase1.c $(HEADER)
+	$(CC) $(INC) $(LFLAGS) $(TSAN_FLAGS) $(addprefix $(SRC)/, $(OS_SRC)) -o os_tsan $(LIB)
+	$(CC) $(INC) $(LFLAGS) $(TSAN_FLAGS) $(TEST_DIR)/test_phase1.c $(addprefix $(SRC)/, $(CORE_SRC)) -o test_phase1_tsan $(LIB)
+	./test_phase1_tsan
+
 clean:
-	rm -f $(OBJ)/*.o os sched mem
-	rm -r $(OBJ)
+	rm -rf $(OBJ) os os_asan os_tsan test_phase1 test_phase1_asan test_phase1_tsan sched mem

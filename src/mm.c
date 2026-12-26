@@ -1,4 +1,3 @@
-//#ifdef MM_PAGING
 /*
  * PAGING based Memory Management
  * Memory management unit mm/mm.c
@@ -7,467 +6,559 @@
 #include "mm.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 
-struct pgn_t* global_fifo = NULL;
-
-/* 
+/*
  * init_pte - Initialize PTE entry
  */
 int init_pte(uint32_t *pte,
-             int pre,    // present
-             int fpn,    // FPN
-             int drt,    // dirty
-             int swp,    // swap
-             int swptyp, // swap type
-             int swpoff) //swap offset
+             int pre,    /* present */
+             int fpn,    /* FPN */
+             int drt,    /* dirty */
+             int swp,    /* swap */
+             int swptyp, /* swap type */
+             int swpoff) /* swap offset */
 {
-  if (pre != 0) {
-    if (swp == 0) { // Non swap ~ page online
-      if (fpn == 0) 
-        return -1; // Invalid setting
-
-      /* Valid setting with FPN */
-      SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
-      CLRBIT(*pte, PAGING_PTE_SWAPPED_MASK);
-      CLRBIT(*pte, PAGING_PTE_DIRTY_MASK);
-
-      SETVAL(*pte, fpn, PAGING_PTE_FPN_MASK, PAGING_PTE_FPN_LOBIT); 
-    } else { // page swapped
-      SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
-      SETBIT(*pte, PAGING_PTE_SWAPPED_MASK);
-      CLRBIT(*pte, PAGING_PTE_DIRTY_MASK);
-
-      SETVAL(*pte, swptyp, PAGING_PTE_SWPTYP_MASK, PAGING_PTE_SWPTYP_LOBIT); 
-      SETVAL(*pte, swpoff, PAGING_PTE_SWPOFF_MASK, PAGING_PTE_SWPOFF_LOBIT);
-    }
-  }
-
-  return 0;   
-}
-
-/* 
- * pte_set_swap - Set PTE entry for swapped page
- * @pte    : target page table entry (PTE)
- * @swptyp : swap type
- * @swpoff : swap offset
- */
-int pte_set_swap(uint32_t *pte, int swptyp, int swpoff)
-{
-  SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
-  SETBIT(*pte, PAGING_PTE_SWAPPED_MASK);
-
-  SETVAL(*pte, swptyp, PAGING_PTE_SWPTYP_MASK, PAGING_PTE_SWPTYP_LOBIT);
-  SETVAL(*pte, swpoff, PAGING_PTE_SWPOFF_MASK, PAGING_PTE_SWPOFF_LOBIT);
-
-  return 0;
-}
-
-/* 
- * pte_set_swap - Set PTE entry for on-line page
- * @pte   : target page table entry (PTE)
- * @fpn   : frame page number (FPN)
- */
-int pte_set_fpn(uint32_t *pte, int fpn)
-{
-  SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
-  CLRBIT(*pte, PAGING_PTE_SWAPPED_MASK);
-
-  SETVAL(*pte, fpn, PAGING_PTE_FPN_MASK, PAGING_PTE_FPN_LOBIT); 
-
-  return 0;
-}
-
-
-/* 
- * vmap_page_range - map a range of page at aligned address
- */
-int vmap_page_range(struct pcb_t *caller, // process call
-                                int addr, // start address which is aligned to pagesz
-                               int pgnum, // num of mapping page
-           struct framephy_struct *frames,// list of the mapped frames
-              struct vm_rg_struct *ret_rg)// return mapped region, the real mapped fp
-{                                         // no guarantee all given pages are mapped
-  //uint32_t * pte = malloc(sizeof(uint32_t));
-  struct framephy_struct *fpit = malloc(sizeof(struct framephy_struct));
-  //int  fpn;
-  int pgit = 0;
-  int pgn = PAGING_PGN(addr);
-
-  ret_rg->rg_end = ret_rg->rg_start = addr; // at least the very first space is usable
-
-  fpit->fp_next = frames;
-
-  /* TODO map range of frame to address space 
-   *      [addr to addr + pgnum*PAGING_PAGESZ
-   *      in page table caller->mm->pgd[]
-   */
-
- /*
-  * dựa vào PAGING_PGN(x) để lấy thứ tự trong page table -> pagetable[i] =fpit->pgn | Một số thông tin khác
-  * usernumber thì k biết ghi gì
-  *  một số khác thì tùy chỉnh
-  
-  */
-  for(pgit = 0; pgit < pgnum; pgit++) {
-    fpit = fpit->fp_next;
-    pgn = PAGING_PGN((addr + pgit*PAGING_PAGESZ));  // index of this page in process's page table
-    if(fpit) {
-      pte_set_fpn(&(caller->mm->pgd[pgn]), fpit->fpn);
-
-    /* Tracking for later page replacement activities (if needed)
-      * Enqueue new usage page */
-    enlist_pgn_node(&caller->mm->fifo_pgn, pgn); //pgn+pgit
-    }
-  }
-  ret_rg->rg_end += (pgit-1) * PAGING_PAGESZ;
-
-  return 0;
-}
-
-/* 
- * alloc_pages_range - allocate req_pgnum of frame in ram
- * @caller    : caller
- * @req_pgnum : request page num
- * @frm_lst   : frame list
- */
-
-int alloc_pages_range(struct pcb_t *caller, int req_pgnum, struct framephy_struct** frm_lst)
-{
-  int pgit, fpn;
-  struct framephy_struct *newfp_str;
-
-  for(pgit = 0; pgit < req_pgnum; pgit++)
-  {
-    if(MEMPHY_get_freefp(caller->mram, &fpn) == 0)
-   {
-   	newfp_str = (struct framephy_struct*) malloc(sizeof(struct framephy_struct));
-   	newfp_str->fpn = fpn;
-   	newfp_str->owner = caller->mm;
-   	if(!*frm_lst)
-   		*frm_lst = newfp_str;
-   	else {
-   		newfp_str->fp_next = *frm_lst;
-   		*frm_lst = newfp_str;
-   	}
-   	newfp_str->fp_next = caller->mram->used_fp_list;
-   	caller->mram->used_fp_list =newfp_str;
-     
-   } else {  // ERROR CODE of obtaining somes but not enough frames
-    printf("Ram is full, swapping page!\n");
-   	int victim_fpn, victim_pgn, victim_pte;
-   	int swpfpn = -1;
-   	if(find_victim_page(caller->mm, &victim_pgn) < 0 )
-    {
-      printf("Couldn't find the local victim - Out of memory\n");
-      printf("Process %d: hasn't allocated\n", caller->pid);
-   		return -1;
-    }
-   	victim_pte = caller->mm->pgd[victim_pgn];
-   	victim_fpn = PAGING_FPN(victim_pte);
-   	//*****************
-   	newfp_str = (struct framephy_struct*) malloc(sizeof(struct framephy_struct));
-   	newfp_str->fpn = victim_fpn;
-    printf("Victim: fp[%d]\n", victim_fpn);
-   	newfp_str->owner = caller->mm;
-   	
-   	if(!*frm_lst)
-   		*frm_lst = newfp_str;
-   	else {
-   		newfp_str->fp_next = *frm_lst;
-   		*frm_lst = newfp_str;
-   	}
-   	
-   	//******
-   	int i = 0;
-   	if(MEMPHY_get_freefp(caller->active_mswp, &swpfpn) == 0)
-   	{
-   		__swap_cp_page(caller->mram, victim_fpn, caller->active_mswp, swpfpn); // copy content on victim rame to swap memory space
-   		struct memphy_struct* mswp = (struct memphy_struct*)caller->mswp;
-   		for(i = 0; i < PAGING_MAX_MMSWP; i++) 
-   		{
-   			if(mswp + i == caller->active_mswp)
-   				break;
-   		}
-   	}
-   	else
-   	{
-   		struct memphy_struct* mswp = (struct memphy_struct*) caller->mswp;
-   		swpfpn = -1;
-   		for(i = 0; i < PAGING_MAX_MMSWP; i++)
-   		{
-   			if(MEMPHY_get_freefp(mswp + i, &swpfpn) == 0)
-   			{
-   				__swap_cp_page(caller->mram, victim_fpn, mswp + i, swpfpn); //copy content on victim frame to swap memory space
-   				break;
-   			}
-   		}
-   	} 
-   	if(swpfpn == -1)
-   		return -3000;
-   	pte_set_swap(&caller->mm->pgd[victim_pgn], i, swpfpn);
-   	
-   }
-   
- }
-
-  return 0;
-// int pgit, fpn;
-//   // struct framephy_struct *newfp_str;
-
-//   struct framephy_struct *newfp_str = NULL;
-
-//   for (pgit = 0; pgit < req_pgnum; pgit++)
-//   {
-//     newfp_str = (struct framephy_struct *)malloc(sizeof(struct framephy_struct));
-//     if (MEMPHY_get_freefp(caller->mram, &fpn) == 0)
-//     {
-//       newfp_str->fpn = fpn;
-//     }
-//     else
-//     { // ERROR CODE of obtaining somes but not enough frames
-//       int vicpgn, swpfpn;
-//       if (find_victim_page(caller->mm, &vicpgn) == -1 || MEMPHY_get_freefp(caller->active_mswp, &swpfpn) == -1)
-//       {
-//         if (*frm_lst == NULL)
-//         {
-//           return -1;
-//         }
-//         else
-//         {
-//           struct framephy_struct *freefp_str;
-//           while (*frm_lst != NULL)
-//           {
-//             freefp_str = *frm_lst;
-//             *frm_lst = (*frm_lst)->fp_next;
-//             free(freefp_str);
-//           }
-//           return -3000;
-//         }
-//       }
-//       uint32_t vicpte = caller->mm->pgd[vicpgn];
-//       int vicfpn = PAGING_FPN(vicpte);
-//       __swap_cp_page(caller->mram, vicfpn, caller->active_mswp, swpfpn);
-//       pte_set_swap(&caller->mm->pgd[vicpgn], 0, swpfpn);
-//       newfp_str->fpn = vicfpn;
-//     }
-//     newfp_str->fp_next = *frm_lst;
-//     *frm_lst = newfp_str;
-//   }
-//   return 0;
-}
-
-
-/* 
- * vm_map_ram - do the mapping all vm are to ram storage device
- * @caller    : caller
- * @astart    : vm area start
- * @aend      : vm area end
- * @mapstart  : start mapping point
- * @incpgnum  : number of mapped page
- * @ret_rg    : returned region
- */
-int vm_map_ram(struct pcb_t *caller, int astart, int aend, int mapstart, int incpgnum, struct vm_rg_struct *ret_rg)
-{
-  struct framephy_struct *frm_lst = NULL;
-  int ret_alloc;
-
-  /*@bksysnet: author provides a feasible solution of getting frames
-   *FATAL logic in here, wrong behaviour if we have not enough page
-   *i.e. we request 1000 frames meanwhile our RAM has size of 3 frames
-   *Don't try to perform that case in this simple work, it will result
-   *in endless procedure of swap-off to get frame and we have not provide 
-   *duplicate control mechanism, keep it simple
-   */
-  ret_alloc = alloc_pages_range(caller, incpgnum, &frm_lst);
-
-  if (ret_alloc < 0 && ret_alloc != -3000)
-    return -1;
-
-  /* Out of memory */
-  if (ret_alloc == -3000) 
-  {
-#ifdef MMDBG
-     printf("OOM: vm_map_ram out of memory \n");
-#endif
-     return -1;
-  }
-
-  /* it leaves the case of memory is enough but half in ram, half in swap
-   * do the swaping all to swapper to get the all in ram */
-  vmap_page_range(caller, mapstart, incpgnum, frm_lst, ret_rg);
-
-  return 0;
-}
-
-/* Swap copy content page from source frame to destination frame 
- * @mpsrc  : source memphy
- * @srcfpn : source physical page number (FPN)
- * @mpdst  : destination memphy
- * @dstfpn : destination physical page number (FPN)
- **/
-int __swap_cp_page(struct memphy_struct *mpsrc, int srcfpn,
-                struct memphy_struct *mpdst, int dstfpn) 
-{
-  int cellidx;
-  int addrsrc,addrdst;
-  for(cellidx = 0; cellidx < PAGING_PAGESZ; cellidx++)
-  {
-    addrsrc = srcfpn * PAGING_PAGESZ + cellidx;
-    addrdst = dstfpn * PAGING_PAGESZ + cellidx;
-
-    BYTE data;
-    MEMPHY_read(mpsrc, addrsrc, &data);
-    MEMPHY_write(mpdst, addrdst, data);
-  }
-
-  return 0;
+	if (pte == NULL) {
+		return -1;
+	}
+	*pte = 0;
+	if (pre != 0) {
+		if (swp == 0) { /* Online page in RAM */
+			if (fpn < 0) {
+				return -1;
+			}
+			SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
+			CLRBIT(*pte, PAGING_PTE_SWAPPED_MASK);
+			if (drt) {
+				SETBIT(*pte, PAGING_PTE_DIRTY_MASK);
+			}
+			SETVAL(*pte, fpn, PAGING_PTE_FPN_MASK, PAGING_PTE_FPN_LOBIT);
+		} else { /* Swapped page in SWAP */
+			if (swptyp < 0 || swpoff < 0) {
+				return -1;
+			}
+			SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
+			SETBIT(*pte, PAGING_PTE_SWAPPED_MASK);
+			CLRBIT(*pte, PAGING_PTE_DIRTY_MASK);
+			SETVAL(*pte, swptyp, PAGING_PTE_SWPTYP_MASK, PAGING_PTE_SWPTYP_LOBIT);
+			SETVAL(*pte, swpoff, PAGING_PTE_SWPOFF_MASK, PAGING_PTE_SWPOFF_LOBIT);
+		}
+	}
+	return 0;
 }
 
 /*
- *Initialize a empty Memory Management instance
- * @mm:     self mm
- * @caller: mm owner
+ * pte_set_swap - Set PTE entry for swapped page
+ */
+int pte_set_swap(uint32_t *pte, int swptyp, int swpoff)
+{
+	if (pte == NULL || swptyp < 0 || swpoff < 0) {
+		return -1;
+	}
+	*pte = 0;
+	SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
+	SETBIT(*pte, PAGING_PTE_SWAPPED_MASK);
+	SETVAL(*pte, swptyp, PAGING_PTE_SWPTYP_MASK, PAGING_PTE_SWPTYP_LOBIT);
+	SETVAL(*pte, swpoff, PAGING_PTE_SWPOFF_MASK, PAGING_PTE_SWPOFF_LOBIT);
+	return 0;
+}
+
+/*
+ * pte_set_fpn - Set PTE entry for online page in RAM
+ */
+int pte_set_fpn(uint32_t *pte, int fpn)
+{
+	if (pte == NULL || fpn < 0) {
+		return -1;
+	}
+	*pte = 0;
+	SETBIT(*pte, PAGING_PTE_PRESENT_MASK);
+	CLRBIT(*pte, PAGING_PTE_SWAPPED_MASK);
+	SETVAL(*pte, fpn, PAGING_PTE_FPN_MASK, PAGING_PTE_FPN_LOBIT);
+	return 0;
+}
+
+/*
+ * vmap_page_range - map a range of pages at page-aligned address
+ */
+int vmap_page_range(struct pcb_t *caller,
+                    unsigned long addr,
+                    int pgnum,
+                    struct framephy_struct *frames,
+                    struct vm_rg_struct *ret_rg)
+{
+	if (caller == NULL || caller->mm == NULL || ret_rg == NULL) {
+		return -1;
+	}
+
+	struct framephy_struct *fpit = frames;
+	int pgit = 0;
+
+	ret_rg->rg_start = addr;
+	ret_rg->rg_end = addr;
+
+	for (pgit = 0; pgit < pgnum && fpit != NULL; pgit++) {
+		unsigned long pgn = PAGING_PGN(addr + (unsigned long)pgit * PAGING_PAGESZ);
+		if (pgn >= PAGING_MAX_PGN) {
+			return -1;
+		}
+		pte_set_fpn(&caller->mm->pgd[pgn], fpit->fpn);
+		enlist_pgn_node(&caller->mm->fifo_pgn, (int)pgn);
+		fpit = fpit->fp_next;
+	}
+
+	ret_rg->rg_end = addr + (unsigned long)pgit * PAGING_PAGESZ;
+	return (pgit == pgnum) ? 0 : -1;
+}
+
+static void free_frame_list(struct framephy_struct *lst)
+{
+	while (lst != NULL) {
+		struct framephy_struct *next = lst->fp_next;
+		free(lst);
+		lst = next;
+	}
+}
+
+/* Helper: allocate a free swap frame across active_mswp or any mswp[] device */
+static int alloc_swap_frame(struct pcb_t *caller, int *out_swptyp, int *out_swpfpn)
+{
+	int swpfpn = -1;
+	if (caller->active_mswp != NULL &&
+	    MEMPHY_get_freefp(caller->active_mswp, &swpfpn) == 0) {
+		int swptyp = 0;
+		if (caller->mswp != NULL) {
+			for (int i = 0; i < PAGING_MAX_MMSWP; i++) {
+				if (caller->mswp[i] == caller->active_mswp) {
+					swptyp = i;
+					break;
+				}
+			}
+		}
+		*out_swptyp = swptyp;
+		*out_swpfpn = swpfpn;
+		return 0;
+	}
+
+	if (caller->mswp != NULL) {
+		for (int i = 0; i < PAGING_MAX_MMSWP; i++) {
+			if (caller->mswp[i] != NULL && caller->mswp[i]->maxsz > 0 &&
+			    MEMPHY_get_freefp(caller->mswp[i], &swpfpn) == 0) {
+				*out_swptyp = i;
+				*out_swpfpn = swpfpn;
+				return 0;
+			}
+		}
+	}
+	return -1;
+}
+
+/*
+ * alloc_pages_range - allocate req_pgnum frames in RAM (swapping out if needed)
+ */
+int alloc_pages_range(struct pcb_t *caller, int req_pgnum, struct framephy_struct **frm_lst)
+{
+	if (caller == NULL || frm_lst == NULL || req_pgnum < 0) {
+		return -1;
+	}
+	*frm_lst = NULL;
+
+	/* Track fresh frames separately from evicted frames for clean rollback on OOM */
+	struct framephy_struct *fresh_frames = NULL;
+
+	for (int pgit = 0; pgit < req_pgnum; pgit++) {
+		int fpn = -1;
+		if (MEMPHY_get_freefp(caller->mram, &fpn) == 0) {
+			struct framephy_struct *newfp =
+				(struct framephy_struct *)calloc(1, sizeof(struct framephy_struct));
+			if (newfp == NULL) {
+				MEMPHY_put_freefp(caller->mram, fpn);
+				goto rollback;
+			}
+			newfp->fpn = fpn;
+			newfp->owner = caller->mm;
+			newfp->fp_next = *frm_lst;
+			*frm_lst = newfp;
+
+			/* Dedicated node for used_fp_list (never shared with *frm_lst!) */
+			MEMPHY_put_usedfp(caller->mram, fpn, caller->mm);
+
+			/* Record fresh frame for potential rollback */
+			struct framephy_struct *rec =
+				(struct framephy_struct *)calloc(1, sizeof(struct framephy_struct));
+			if (rec != NULL) {
+				rec->fpn = fpn;
+				rec->fp_next = fresh_frames;
+				fresh_frames = rec;
+			}
+		} else {
+			/* RAM full: evict a local victim page to SWAP */
+			int victim_pgn = -1;
+			if (find_victim_page(caller->mm, &victim_pgn) < 0) {
+#ifdef MMDBG
+				printf("OOM: couldn't find local victim page for PID %u\n", caller->pid);
+#endif
+				goto rollback;
+			}
+
+			uint32_t victim_pte = caller->mm->pgd[victim_pgn];
+			int victim_fpn = (int)PAGING_FPN(victim_pte);
+			int swptyp = -1, swpfpn = -1;
+			if (alloc_swap_frame(caller, &swptyp, &swpfpn) < 0) {
+				/* Re-enqueue victim_pgn since we could not swap it out */
+				enlist_pgn_node(&caller->mm->fifo_pgn, victim_pgn);
+				for (struct framephy_struct *it = fresh_frames; it != NULL; it = it->fp_next) {
+					MEMPHY_remove_usedfp(caller->mram, it->fpn);
+					MEMPHY_put_freefp(caller->mram, it->fpn);
+				}
+				free_frame_list(fresh_frames);
+				free_frame_list(*frm_lst);
+				*frm_lst = NULL;
+				return -3000;
+			}
+
+			struct memphy_struct *dst_swp =
+				(caller->mswp != NULL && caller->mswp[swptyp] != NULL)
+				? caller->mswp[swptyp]
+				: caller->active_mswp;
+
+			__swap_cp_page(caller->mram, victim_fpn, dst_swp, swpfpn);
+			pte_set_swap(&caller->mm->pgd[victim_pgn], swptyp, swpfpn);
+
+			struct framephy_struct *newfp =
+				(struct framephy_struct *)calloc(1, sizeof(struct framephy_struct));
+			if (newfp == NULL) {
+				goto rollback;
+			}
+			newfp->fpn = victim_fpn;
+			newfp->owner = caller->mm;
+			newfp->fp_next = *frm_lst;
+			*frm_lst = newfp;
+		}
+	}
+
+	free_frame_list(fresh_frames);
+	return 0;
+
+rollback:
+	/* Release any newly acquired free RAM frames back to mram */
+	for (struct framephy_struct *it = fresh_frames; it != NULL; it = it->fp_next) {
+		MEMPHY_remove_usedfp(caller->mram, it->fpn);
+		MEMPHY_put_freefp(caller->mram, it->fpn);
+	}
+	free_frame_list(fresh_frames);
+	free_frame_list(*frm_lst);
+	*frm_lst = NULL;
+	return -1;
+}
+
+/*
+ * vm_map_ram - allocate frames and map virtual page range into RAM
+ */
+int vm_map_ram(struct pcb_t *caller,
+               unsigned long astart,
+               unsigned long aend,
+               unsigned long mapstart,
+               int incpgnum,
+               struct vm_rg_struct *ret_rg)
+{
+	(void)astart;
+	(void)aend;
+
+	struct framephy_struct *frm_lst = NULL;
+	int ret_alloc = alloc_pages_range(caller, incpgnum, &frm_lst);
+
+	if (ret_alloc == -3000) {
+#ifdef MMDBG
+		printf("OOM: vm_map_ram out of swap memory\n");
+#endif
+		return -1;
+	}
+	if (ret_alloc < 0) {
+		return -1;
+	}
+
+	int ret_map = vmap_page_range(caller, mapstart, incpgnum, frm_lst, ret_rg);
+	free_frame_list(frm_lst);
+	return ret_map;
+}
+
+/*
+ * __swap_cp_page - copy page bytes between physical devices (RAM <-> SWAP)
+ */
+int __swap_cp_page(struct memphy_struct *mpsrc, int srcfpn,
+                   struct memphy_struct *mpdst, int dstfpn)
+{
+	if (mpsrc == NULL || mpdst == NULL || srcfpn < 0 || dstfpn < 0) {
+		return -1;
+	}
+
+	for (int cellidx = 0; cellidx < PAGING_PAGESZ; cellidx++) {
+		int addrsrc = srcfpn * PAGING_PAGESZ + cellidx;
+		int addrdst = dstfpn * PAGING_PAGESZ + cellidx;
+
+		BYTE data = 0;
+		if (MEMPHY_read(mpsrc, addrsrc, &data) != 0) {
+			return -1;
+		}
+		if (MEMPHY_write(mpdst, addrdst, data) != 0) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/*
+ * init_mm - Initialize Memory Management instance with Data (vmaid=0) and Heap (vmaid=1)
  */
 int init_mm(struct mm_struct *mm, struct pcb_t *caller)
 {
-  struct vm_area_struct * vma = malloc(sizeof(struct vm_area_struct));
+	if (mm == NULL) {
+		return -1;
+	}
 
-  mm->pgd = malloc(PAGING_MAX_PGN*sizeof(uint32_t));
+	mm->pgd = (uint32_t *)calloc(PAGING_MAX_PGN, sizeof(uint32_t));
+	if (mm->pgd == NULL) {
+		return -1;
+	}
+	memset(mm->symrgtbl, 0, sizeof(mm->symrgtbl));
+	mm->fifo_pgn = NULL;
 
-  /* By default the owner comes with at least one vma */
-  vma->vm_id = 0;
-  vma->vm_start = 0;
-  vma->vm_end = vma->vm_start;
-  vma->sbrk = vma->vm_start;
-  struct vm_rg_struct *first_rg = init_vm_rg(vma->vm_start, vma->vm_end);
-  enlist_vm_rg_node(&vma->vm_freerg_list, first_rg);
+	/* VMA 0: Data segment (grows UP from 0) */
+	struct vm_area_struct *vma0 =
+		(struct vm_area_struct *)calloc(1, sizeof(struct vm_area_struct));
+	if (vma0 == NULL) {
+		free(mm->pgd);
+		mm->pgd = NULL;
+		return -1;
+	}
+	vma0->vm_id = VMA_DATA_ID;
+	vma0->vm_start = 0;
+	vma0->vm_end = 0;
+	vma0->sbrk = 0;
+	vma0->vm_freerg_list = NULL;
+	vma0->vm_mm = mm;
 
-  vma->vm_next = NULL;
-  vma->vm_mm = mm; /*point back to vma owner */
+	/* VMA 1: Heap segment */
+	struct vm_area_struct *vma1 =
+		(struct vm_area_struct *)calloc(1, sizeof(struct vm_area_struct));
+	if (vma1 == NULL) {
+		free(vma0);
+		free(mm->pgd);
+		mm->pgd = NULL;
+		return -1;
+	}
+	vma1->vm_id = VMA_HEAP_ID;
+#ifdef MM_PAGING_HEAP_GODOWN
+	{
+		unsigned long max_bus = (unsigned long)BIT(PAGING_CPU_BUS_WIDTH);
+		unsigned long top = (caller != NULL && caller->vmemsz > 0)
+			? (unsigned long)caller->vmemsz
+			: 0x300000UL;
+		if (top > max_bus) {
+			top = max_bus;
+		}
+		top = (top / PAGING_PAGESZ) * PAGING_PAGESZ;
+		/* Heap Go-Down: starts at top and grows downward toward 0 */
+		vma1->vm_start = top;
+		vma1->vm_end = top;
+		vma1->sbrk = top;
+	}
+#else
+	{
+		(void)caller;
+		unsigned long mid = (unsigned long)BIT(PAGING_CPU_BUS_WIDTH - 1);
+		vma1->vm_start = mid;
+		vma1->vm_end = mid;
+		vma1->sbrk = mid;
+	}
+#endif
+	vma1->vm_freerg_list = NULL;
+	vma1->vm_mm = mm;
+	vma1->vm_next = NULL;
 
-  mm->mmap = vma;
+	vma0->vm_next = vma1;
+	mm->mmap = vma0;
 
-  return 0;
+	return 0;
 }
 
-struct vm_rg_struct* init_vm_rg(int rg_start, int rg_end)
+/*
+ * free_mm - Reclaim physical frames and release all VM structures of a process
+ */
+int free_mm(struct mm_struct *mm, struct pcb_t *caller)
 {
-  struct vm_rg_struct *rgnode = malloc(sizeof(struct vm_rg_struct));
+	if (mm == NULL) {
+		return -1;
+	}
 
-  rgnode->rg_start = rg_start;
-  rgnode->rg_end = rg_end;
-  rgnode->rg_next = NULL;
+	if (caller != NULL) {
+		free_pcb_memph(caller);
+	}
 
-  return rgnode;
+	struct vm_area_struct *vma = mm->mmap;
+	while (vma != NULL) {
+		struct vm_rg_struct *rg = vma->vm_freerg_list;
+		while (rg != NULL) {
+			struct vm_rg_struct *rg_next = rg->rg_next;
+			free(rg);
+			rg = rg_next;
+		}
+		struct vm_area_struct *vma_next = vma->vm_next;
+		free(vma);
+		vma = vma_next;
+	}
+	mm->mmap = NULL;
+
+	struct pgn_t *pg = mm->fifo_pgn;
+	while (pg != NULL) {
+		struct pgn_t *pg_next = pg->pg_next;
+		free(pg);
+		pg = pg_next;
+	}
+	mm->fifo_pgn = NULL;
+
+	free(mm->pgd);
+	mm->pgd = NULL;
+
+	free(mm);
+	return 0;
 }
 
-int enlist_vm_rg_node(struct vm_rg_struct **rglist, struct vm_rg_struct* rgnode)
+struct vm_rg_struct * init_vm_rg(unsigned long rg_start, unsigned long rg_end)
 {
-  rgnode->rg_next = *rglist;
-  *rglist = rgnode;
+	struct vm_rg_struct *rgnode =
+		(struct vm_rg_struct *)calloc(1, sizeof(struct vm_rg_struct));
+	if (rgnode == NULL) {
+		return NULL;
+	}
+	rgnode->rg_start = rg_start;
+	rgnode->rg_end = rg_end;
+	rgnode->rg_next = NULL;
+	return rgnode;
+}
 
-  return 0;
+int enlist_vm_rg_node(struct vm_rg_struct **rglist, struct vm_rg_struct *rgnode)
+{
+	if (rglist == NULL || rgnode == NULL) {
+		return -1;
+	}
+	rgnode->rg_next = *rglist;
+	*rglist = rgnode;
+	return 0;
 }
 
 int enlist_pgn_node(struct pgn_t **plist, int pgn)
 {
-  struct pgn_t* pnode = malloc(sizeof(struct pgn_t));
-
-  pnode->pgn = pgn;
-  pnode->pg_next = *plist;
-  *plist = pnode;
-
-  return 0;
+	if (plist == NULL) {
+		return -1;
+	}
+	struct pgn_t *pnode = (struct pgn_t *)malloc(sizeof(struct pgn_t));
+	if (pnode == NULL) {
+		return -1;
+	}
+	pnode->pgn = pgn;
+	pnode->pg_next = *plist;
+	*plist = pnode;
+	return 0;
 }
 
 int print_list_fp(struct framephy_struct *ifp)
 {
-   struct framephy_struct *fp = ifp;
- 
-   printf("print_list_fp: ");
-   if (fp == NULL) {printf("NULL list\n"); return -1;}
-   printf("\n");
-   while (fp != NULL )
-   {
-       printf("fp[%d]->",fp->fpn);
-       fp = fp->fp_next;
-   }
-   printf("null\n");
-   return 0;
+	struct framephy_struct *fp = ifp;
+	printf("print_list_fp: ");
+	if (fp == NULL) {
+		printf("NULL list\n");
+		return -1;
+	}
+	printf("\n");
+	while (fp != NULL) {
+		printf("fp[%d]->", fp->fpn);
+		fp = fp->fp_next;
+	}
+	printf("null\n");
+	return 0;
 }
 
 int print_list_rg(struct vm_rg_struct *irg)
 {
-   struct vm_rg_struct *rg = irg;
- 
-   printf("print_list_rg: ");
-   if (rg == NULL) {printf("NULL list\n"); return -1;}
-   printf("\n");
-   while (rg != NULL)
-   {
-        if(rg->rg_start != rg->rg_end){ 
-       printf("rg[%ld->%ld]\n",rg->rg_start, rg->rg_end);
-        }
-       rg = rg->rg_next;
-   }
-   printf("null\n");
-   return 0;
+	struct vm_rg_struct *rg = irg;
+	printf("print_list_rg: ");
+	if (rg == NULL) {
+		printf("NULL list\n");
+		return -1;
+	}
+	printf("\n");
+	while (rg != NULL) {
+		if (rg->rg_start < rg->rg_end) {
+			printf("rg[%lu->%lu]\n", rg->rg_start, rg->rg_end);
+		}
+		rg = rg->rg_next;
+	}
+	printf("null\n");
+	return 0;
 }
 
 int print_list_vma(struct vm_area_struct *ivma)
 {
-   struct vm_area_struct *vma = ivma;
- 
-   printf("print_list_vma: ");
-   if (vma == NULL) {printf("NULL list\n"); return -1;}
-   printf("\n");
-   while (vma != NULL )
-   {
-       printf("va[%ld->%ld]\n",vma->vm_start, vma->vm_end);
-       vma = vma->vm_next;
-   }
-   printf("\n");
-   return 0;
+	struct vm_area_struct *vma = ivma;
+	printf("print_list_vma: ");
+	if (vma == NULL) {
+		printf("NULL list\n");
+		return -1;
+	}
+	printf("\n");
+	while (vma != NULL) {
+		printf("va[id=%lu: %lu->%lu, sbrk=%lu]\n",
+		       vma->vm_id, vma->vm_start, vma->vm_end, vma->sbrk);
+		vma = vma->vm_next;
+	}
+	printf("\n");
+	return 0;
 }
 
 int print_list_pgn(struct pgn_t *ip)
 {
-   printf("print_list_pgn: ");
-   if (ip == NULL) {printf("NULL list\n"); return -1;}
-   printf("\n");
-   while (ip != NULL )
-   {
-       printf("va[%d]->",ip->pgn);
-       ip = ip->pg_next;
-   }
-   printf("null\n");
-   return 0;
+	printf("print_list_pgn: ");
+	if (ip == NULL) {
+		printf("NULL list\n");
+		return -1;
+	}
+	printf("\n");
+	while (ip != NULL) {
+		printf("va[%d]->", ip->pgn);
+		ip = ip->pg_next;
+	}
+	printf("null\n");
+	return 0;
 }
 
 int print_pgtbl(struct pcb_t *caller, uint32_t start, uint32_t end)
 {
-  int pgn_start,pgn_end;
-  int pgit;
+	if (caller == NULL || caller->mm == NULL) {
+		printf("NULL caller\n");
+		return -1;
+	}
 
-  if(end == -1){
-    pgn_start = 0;
-    struct vm_area_struct *cur_vma = get_vma_by_num(caller->mm, 0);
-    end = cur_vma->vm_end;
-  }
-  pgn_start = PAGING_PGN(start);
-  pgn_end = PAGING_PGN(end);
+	if (end == (uint32_t)-1) {
+		start = 0;
+		struct vm_area_struct *cur_vma = get_vma_by_num(caller->mm, VMA_DATA_ID);
+		end = (cur_vma != NULL) ? (uint32_t)cur_vma->vm_end : 0;
+	}
 
-  printf("print_pgtbl: %d - %d", start, end);
-  if (caller == NULL) {printf("NULL caller\n"); return -1;}
-    printf("\n");
+	uint32_t pgn_start = PAGING_PGN(start);
+	uint32_t pgn_end = PAGING_PGN(end);
+	if (pgn_end > PAGING_MAX_PGN) {
+		pgn_end = PAGING_MAX_PGN;
+	}
 
+	printf("print_pgtbl: %u - %u\n", start, end);
+	for (uint32_t pgit = pgn_start; pgit < pgn_end; pgit++) {
+		printf("%08lu: %08x\n",
+		       (unsigned long)(pgit * sizeof(uint32_t)),
+		       caller->mm->pgd[pgit]);
+	}
 
-  for(pgit = pgn_start; pgit < pgn_end; pgit++)
-  {
-     printf("%08ld: %08x\n", pgit * sizeof(uint32_t), caller->mm->pgd[pgit]);
-  }
-
-  return 0;
+	return 0;
 }
-
-//#endif

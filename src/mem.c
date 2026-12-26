@@ -43,10 +43,11 @@ static struct trans_table_t * get_trans_table(
 		struct page_table_t * page_table) { // first level table
 	
 	/* DO NOTHING HERE. This mem is obsoleted */
+	(void)index;
 
 	int i;
 	for (i = 0; i < page_table->size; i++) {
-		// Enter your code here
+		/* Legacy stub */
 	}
 	return NULL;
 
@@ -62,7 +63,8 @@ static int translate(
 
 	/* Offset of the virtual address */
 	addr_t offset = get_offset(virtual_addr);
-        offset++; offset--;
+	(void)offset;
+	(void)physical_addr;
 	/* The first layer index */
 	addr_t first_lv = get_first_lv(virtual_addr);
 	/* The second layer index */
@@ -120,6 +122,8 @@ addr_t alloc_mem(uint32_t size, struct pcb_t * proc) {
 
 int free_mem(addr_t address, struct pcb_t * proc) {
 	/* DO NOTHING HERE. This mem is obsoleted */
+	(void)address;
+	(void)proc;
 	return 0;
 }
 

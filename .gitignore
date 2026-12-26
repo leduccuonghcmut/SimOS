@@ -1,0 +1,22 @@
+# Build artifacts
+/obj/
+/build/
+/os
+/os_asan
+/os_tsan
+/sched
+/mem
+/test_phase1
+/test_phase1_asan
+/test_phase1_tsan
+*.o
+*.a
+*.so
+*.out
+
+# Editor & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
